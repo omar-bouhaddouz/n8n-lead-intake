@@ -1,0 +1,12 @@
+{
+  "name": "n8n-lead-intake",
+  "version": "2.0.0",
+  "private": true,
+  "description": "n8n lead intake workflow: validate, de-duplicate, score, route, with retries and a dead-letter queue.",
+  "scripts": {
+    "start": "n8n start"
+  },
+  "dependencies": {
+    "n8n": "^2.49.9"
+  }
+}

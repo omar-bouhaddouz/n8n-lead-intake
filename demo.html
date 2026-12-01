@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lead Intake Demo</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { --bg:#0d1512; --card:#15201c; --line:#24342e; --text:#e7efe9; --muted:#93a89e; --accent:#3ddc97; --warn:#f2b84b; --bad:#ff7a7a; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, Segoe UI, sans-serif; background:var(--bg); color:var(--text); }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 28px 16px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 22px; }
+  .chip { display:inline-block; font-size:12px; color:var(--accent); border:1px solid var(--line); border-radius:99px; padding:3px 10px; margin-right:6px; }
+  .grid { display:grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  @media (max-width: 800px) { .grid { grid-template-columns: 1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px; }
+  label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
+  input, textarea { width:100%; background:#0f1916; border:1px solid var(--line); color:var(--text); border-radius:9px; padding:10px; font-size:15px; }
+  textarea { min-height: 70px; }
+  button { margin-top:14px; background:var(--accent); color:#05110c; border:0; border-radius:9px; padding:11px 16px; font-weight:700; font-size:15px; cursor:pointer; }
+  .presets button { background:transparent; color:var(--text); border:1px solid var(--line); font-weight:500; font-size:13px; padding:7px 10px; margin:0 6px 6px 0; }
+  .steps { display:flex; gap:6px; flex-wrap:wrap; margin: 0 0 14px; }
+  .step { flex:1 1 120px; font-size:12px; border:1px solid var(--line); border-radius:9px; padding:8px; color:var(--muted); }
+  .step.on { border-color: var(--accent); color: var(--text); }
+  .step.err { border-color: var(--bad); color: var(--text); }
+  .score { font-size: 44px; font-weight: 800; }
+  .route { font-weight:700; padding:3px 10px; border-radius:99px; display:inline-block; }
+  .sales { background:#163d2c; color:var(--accent); } .nurture { background:#3d3216; color:var(--warn); } .newsletter { background:#2a2f2d; color:var(--muted); }
+  ul { padding-left: 18px; margin: 6px 0; } li { margin: 3px 0; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .bad { color: var(--bad); }
+  pre { white-space: pre-wrap; background:#0f1916; border:1px solid var(--line); border-radius:9px; padding:10px; font-size:12px; color:var(--muted); max-height:180px; overflow:auto; }
+  .log div { font-size: 13px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Lead Intake, running in n8n</h1>
+  <p class="sub"><span class="chip">Concept project</span><span class="chip">Sample data</span><span class="chip">n8n 2.49 · self-hosted</span></p>
+
+  <div class="grid">
+    <div class="card">
+      <strong>Contact form</strong>
+      <div class="presets" style="margin-top:10px">
+        <button data-p="high">High-fit lead</button>
+        <button data-p="gmail">Same person, other Gmail</button>
+        <button data-p="low">Low-fit lead</button>
+        <button data-p="bad">Broken form</button>
+      </div>
+      <form id="f">
+        <label>Name</label><input name="name">
+        <label>Company</label><input name="company">
+        <label>Email</label><input name="email">
+        <label>Phone</label><input name="phone">
+        <label>Budget (£)</label><input name="budget" inputmode="numeric">
+        <label>Message</label><textarea name="message"></textarea>
+        <button type="submit">Send to n8n</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <strong>What the workflow did</strong>
+      <div class="steps" id="steps" style="margin-top:10px">
+        <div class="step" data-s="0">1 · Webhook received</div>
+        <div class="step" data-s="1">2 · Validated</div>
+        <div class="step" data-s="2">3 · Duplicate check</div>
+        <div class="step" data-s="3">4 · Scored</div>
+        <div class="step" data-s="4">5 · Routed</div>
+      </div>
+      <div id="out" class="muted">Pick an example or fill the form, then press "Send to n8n".</div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:18px">
+    <strong>Run log</strong>
+    <div class="log" id="log"><div class="muted">No runs yet.</div></div>
+  </div>
+</div>
+
+<script>
+const URL_ = 'http://localhost:5678/webhook/lead';
+const tag = Math.random().toString(36).slice(2, 6);
+const presets = {
+  high: { name:'Anna Field', company:'Field Studio', email:'anna.'+tag+'@fieldstudio.example', phone:'+44 7700 9'+Math.floor(10000+Math.random()*89999), budget:1500, message:'We need online booking this week' },
+  gmail: { name:'Ben Rowe', company:'', email:'ben.rowe.'+tag+'@gmail.com', phone:'', budget:'', message:'Hi, question about prices' },
+  low: { name:'Eve Stone', company:'', email:'eve.'+tag+'@yahoo.com', phone:'', budget:'', message:'' },
+  bad: { name:'', company:'', email:'not-an-email', phone:'123', budget:'', message:'' }
+};
+let gmailSent = false;
+const f = document.getElementById('f');
+document.querySelectorAll('[data-p]').forEach(b => b.onclick = () => {
+  let p = { ...presets[b.dataset.p] };
+  if (b.dataset.p === 'gmail' && gmailSent) p.email = 'benrowe' + tag + '+work@gmail.com';
+  for (const k in p) f.elements[k].value = p[k];
+});
+function setSteps(n, err) {
+  document.querySelectorAll('.step').forEach((s, i) => { s.className = 'step' + (i < n ? ' on' : '') + (err && i === n ? ' err' : ''); });
+}
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+f.onsubmit = async e => {
+  e.preventDefault();
+  const body = Object.fromEntries(new FormData(f));
+  if (/ben\.?rowe/.test(body.email)) gmailSent = true;
+  const out = document.getElementById('out');
+  out.textContent = 'Sending...';
+  setSteps(1);
+  let res, data;
+  try { res = await fetch(URL_, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) }); data = await res.json(); }
+  catch (err) { out.innerHTML = '<span class="bad">n8n is not running. Start it, then try again.</span>'; setSteps(0, true); return; }
+  const log = document.getElementById('log'); if (log.querySelector('.muted')) log.innerHTML = '';
+  const time = new Date().toLocaleTimeString();
+  if (res.status === 422) {
+    setSteps(1, true);
+    out.innerHTML = '<p class="bad"><strong>Rejected (422)</strong></p><ul>' + data.errors.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul><p class="muted">Nothing was saved.</p>';
+    log.insertAdjacentHTML('afterbegin', '<div>' + time + ' · rejected · ' + esc(data.errors.join(', ')) + '</div>');
+    return;
+  }
+  setSteps(5);
+  out.innerHTML =
+    '<div class="score">' + data.score + '<span class="muted" style="font-size:16px"> / 100</span></div>' +
+    '<p><span class="route ' + data.route + '">' + data.route + '</span> &nbsp; reply: ' + esc(data.replyWithin) + '</p>' +
+    (data.duplicate ? '<p><strong>Duplicate found</strong> (matched on ' + esc(data.matchedOn) + '), merged into ' + esc(data.id) + '. No second record.</p>' : '<p>New lead saved as ' + esc(data.id) + '.</p>') +
+    '<p class="muted">Why this score:</p><ul>' + (data.reasons.length ? data.reasons.map(r => '<li>' + esc(r) + '</li>').join('') : '<li>No points: free email, no company, no budget</li>') + '</ul>' +
+    (data.alert ? '<p>🔔 ' + esc(data.alert) + '</p>' : '') +
+    (data.followUpDraft ? '<p class="muted">Follow-up draft (waits for review):</p><pre>' + esc(data.followUpDraft) + '</pre>' : '<p class="muted">No follow-up draft for newsletter leads.</p>') +
+    '<p class="muted">Leads stored so far: ' + data.totalLeads + '</p>';
+  log.insertAdjacentHTML('afterbegin', '<div>' + time + ' · ' + esc(data.id) + ' · score ' + data.score + ' · ' + data.route + (data.duplicate ? ' · duplicate (' + esc(data.matchedOn) + ')' : '') + '</div>');
+};
+</script>
+</body>
+</html>

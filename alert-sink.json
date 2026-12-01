@@ -1,0 +1,151 @@
+{
+  "name": "Alert sink (test double for the sales alert)",
+  "id": "AlertSink00000001",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "connections": {
+    "Alert webhook": {
+      "main": [
+        [
+          {
+            "node": "Decide response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decide response": {
+      "main": [
+        [
+          {
+            "node": "Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log webhook": {
+      "main": [
+        [
+          {
+            "node": "Read attempts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read attempts": {
+      "main": [
+        [
+          {
+            "node": "Reply log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "nodes": [
+    {
+      "id": "a1",
+      "name": "Alert webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "0b9e7c1d-2a3b-4c5d-9e8f-112233445566",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "alert-sink",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "a2",
+      "name": "Decide response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Test double: behaves like an alert service that can be flaky or down.\nconst s = $getWorkflowStaticData('global');\ns.attempts = s.attempts || {};\nconst b = $input.first().json.body || {};\nconst key = String(b.leadId) + ':' + String(b.eventId || '');\ns.attempts[key] = (s.attempts[key] || 0) + 1;\nconst n = s.attempts[key];\nconst mode = b.mode || 'ok';\nconst status = mode === 'down' ? 503 : (mode === 'flaky' && n === 1 ? 503 : 200);\nreturn [{ json: { status, attempts: n, received: status === 200 } }];"
+      }
+    },
+    {
+      "id": "a3",
+      "name": "Reply",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": "={{ $json.status }}"
+        }
+      }
+    },
+    {
+      "id": "a4",
+      "name": "Log webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        240
+      ],
+      "webhookId": "9a8b7c6d-5e4f-4a3b-9c2d-1e0f99887766",
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "alert-sink-log",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "a5",
+      "name": "Read attempts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        240
+      ],
+      "parameters": {
+        "jsCode": "const s = $getWorkflowStaticData('global');\nreturn [{ json: { attempts: s.attempts || {} } }];"
+      }
+    },
+    {
+      "id": "a6",
+      "name": "Reply log",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        440,
+        240
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    }
+  ],
+  "pinData": {}
+}

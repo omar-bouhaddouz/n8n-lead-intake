@@ -1,0 +1,162 @@
+{
+  "name": "Lead Intake (validate, dedupe, score, route, alert with retries)",
+  "id": "LeadIntake0000001",
+  "active": false,
+  "settings": { "executionOrder": "v1" },
+  "connections": {
+    "Lead form webhook": { "main": [[{ "node": "Validate and normalise", "type": "main", "index": 0 }]] },
+    "Validate and normalise": { "main": [[{ "node": "Is valid?", "type": "main", "index": 0 }]] },
+    "Is valid?": { "main": [
+      [{ "node": "Idempotency check", "type": "main", "index": 0 }],
+      [{ "node": "Audit rejected", "type": "main", "index": 0 }]
+    ] },
+    "Audit rejected": { "main": [[{ "node": "Reply 422 invalid", "type": "main", "index": 0 }]] },
+    "Idempotency check": { "main": [[{ "node": "Already processed?", "type": "main", "index": 0 }]] },
+    "Already processed?": { "main": [
+      [{ "node": "Reply 200 replay", "type": "main", "index": 0 }],
+      [{ "node": "Dedupe and store", "type": "main", "index": 0 }]
+    ] },
+    "Dedupe and store": { "main": [[{ "node": "Score and route", "type": "main", "index": 0 }]] },
+    "Score and route": { "main": [[{ "node": "Sales lead?", "type": "main", "index": 0 }]] },
+    "Sales lead?": { "main": [
+      [{ "node": "Send sales alert", "type": "main", "index": 0 }],
+      [{ "node": "Record result and audit", "type": "main", "index": 0 }]
+    ] },
+    "Send sales alert": { "main": [
+      [{ "node": "Alert delivered", "type": "main", "index": 0 }],
+      [{ "node": "Dead-letter alert", "type": "main", "index": 0 }]
+    ] },
+    "Alert delivered": { "main": [[{ "node": "Record result and audit", "type": "main", "index": 0 }]] },
+    "Dead-letter alert": { "main": [[{ "node": "Record result and audit", "type": "main", "index": 0 }]] },
+    "Record result and audit": { "main": [[{ "node": "Reply 200 result", "type": "main", "index": 0 }]] },
+    "Audit webhook": { "main": [[{ "node": "Read audit", "type": "main", "index": 0 }]] },
+    "Read audit": { "main": [[{ "node": "Reply audit", "type": "main", "index": 0 }]] }
+  },
+  "nodes": [
+    {
+      "id": "n1", "name": "Lead form webhook", "type": "n8n-nodes-base.webhook", "typeVersion": 2,
+      "position": [0, 0], "webhookId": "7d1f3c2a-1b2c-4d5e-8f90-aa11bb22cc33",
+      "parameters": { "httpMethod": "POST", "path": "lead", "responseMode": "responseNode", "options": { "allowedOrigins": "*" } }
+    },
+    {
+      "id": "n2", "name": "Validate and normalise", "type": "n8n-nodes-base.code", "typeVersion": 2,
+      "position": [220, 0],
+      "parameters": { "jsCode": "const b = $input.first().json.body || {};\nconst errors = [];\nconst name = String(b.name || '').trim();\nconst company = String(b.company || '').trim();\nconst rawEmail = String(b.email || '').trim().toLowerCase();\nconst phone = String(b.phone || '').replace(/[^0-9+]/g, '');\nconst message = String(b.message || '').trim();\nif (name.length < 2) errors.push('name is required');\nif (!/^[^\\s@]+@[^\\s@]+\\.[a-z]{2,}$/.test(rawEmail)) errors.push('email is not valid');\nif (phone && phone.replace('+','').length < 7) errors.push('phone is too short');\nlet [user, domain] = rawEmail.split('@');\nif (domain === 'gmail.com' || domain === 'googlemail.com') { user = (user || '').split('+')[0].replace(/\\./g, ''); domain = 'gmail.com'; }\nelse if (user) { user = user.split('+')[0]; }\nconst emailKey = user && domain ? user + '@' + domain : '';\n// eventId: the form or provider's submission id, used to make re-deliveries safe\nconst eventId = String(b.eventId || '').trim().slice(0, 100);\n// testAlertMode: fault injection for automated tests only (ok | flaky | down)\nconst testAlertMode = ['flaky', 'down'].includes(b.testAlertMode) ? b.testAlertMode : 'ok';\nreturn [{ json: { valid: errors.length === 0, errors, lead: { name, company, email: rawEmail, emailKey, phone, message, budget: Number(b.budget) || 0, source: String(b.source || 'website form'), eventId, testAlertMode } } }];" }
+    },
+    {
+      "id": "n3", "name": "Is valid?", "type": "n8n-nodes-base.if", "typeVersion": 2,
+      "position": [440, 0],
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [ { "id": "c1", "leftValue": "={{ $json.valid }}", "rightValue": true, "operator": { "type": "boolean", "operation": "true", "singleValue": true } } ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "n7a", "name": "Audit rejected", "type": "n8n-nodes-base.code", "typeVersion": 2,
+      "position": [660, 220],
+      "parameters": { "jsCode": "const s = $getWorkflowStaticData('global');\ns.audit = s.audit || [];\nconst d = $input.first().json;\ns.audit.push({ at: new Date().toISOString(), eventId: d.lead.eventId || null, leadId: null, outcome: 'rejected', detail: d.errors.join(', ') });\nif (s.audit.length > 500) s.audit.shift();\nreturn [{ json: d }];" }
+    },
+    {
+      "id": "n7", "name": "Reply 422 invalid", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1,
+      "position": [880, 220],
+      "parameters": { "respondWith": "json", "responseBody": "={{ JSON.stringify({ ok: false, errors: $json.errors }) }}", "options": { "responseCode": 422 } }
+    },
+    {
+      "id": "n8", "name": "Idempotency check", "type": "n8n-nodes-base.code", "typeVersion": 2,
+      "position": [660, -100],
+      "parameters": { "jsCode": "const s = $getWorkflowStaticData('global');\ns.events = s.events || {};\nconst d = $input.first().json;\nconst id = d.lead.eventId;\nif (id && s.events[id]) {\n  s.audit = s.audit || [];\n  s.audit.push({ at: new Date().toISOString(), eventId: id, leadId: s.events[id].id, outcome: 'replay ignored' });\n  return [{ json: { replay: true, result: s.events[id] } }];\n}\nreturn [{ json: { ...d, replay: false } }];" }
+    },
+    {
+      "id": "n9", "name": "Already processed?", "type": "n8n-nodes-base.if", "typeVersion": 2,
+      "position": [880, -100],
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [ { "id": "c2", "leftValue": "={{ $json.replay }}", "rightValue": true, "operator": { "type": "boolean", "operation": "true", "singleValue": true } } ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "n10", "name": "Reply 200 replay", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1,
+      "position": [1100, -260],
+      "parameters": { "respondWith": "json", "responseBody": "={{ JSON.stringify(Object.assign({}, $json.result, { replay: true })) }}", "options": { "responseCode": 200 } }
+    },
+    {
+      "id": "n4", "name": "Dedupe and store", "type": "n8n-nodes-base.code", "typeVersion": 2,
+      "position": [1100, -60],
+      "parameters": { "jsCode": "const store = $getWorkflowStaticData('global');\nstore.leads = store.leads || [];\nconst lead = $input.first().json.lead;\nconst nameCo = (lead.name + '|' + lead.company).toLowerCase();\nconst match = store.leads.find(l => l.emailKey === lead.emailKey || (lead.phone && l.phone === lead.phone) || (lead.company && (l.name + '|' + l.company).toLowerCase() === nameCo));\nif (match) {\n  match.submissions += 1;\n  if (lead.message) match.messages.push(lead.message);\n  match.updatedAt = new Date().toISOString();\n  return [{ json: { duplicate: true, matchedOn: match.emailKey === lead.emailKey ? 'email' : (lead.phone && match.phone === lead.phone ? 'phone' : 'name+company'), lead: match, incoming: lead, total: store.leads.length } }];\n}\nconst { eventId, testAlertMode, ...clean } = lead;\nconst record = { ...clean, id: 'L' + String(store.leads.length + 1).padStart(4, '0'), submissions: 1, messages: lead.message ? [lead.message] : [], createdAt: new Date().toISOString() };\nstore.leads.push(record);\nreturn [{ json: { duplicate: false, lead: record, incoming: lead, total: store.leads.length } }];" }
+    },
+    {
+      "id": "n5", "name": "Score and route", "type": "n8n-nodes-base.code", "typeVersion": 2,
+      "position": [1320, -60],
+      "parameters": { "jsCode": "const { duplicate, matchedOn, lead, incoming, total } = $input.first().json;\nconst reasons = [];\nlet score = 0;\nconst free = /@(gmail|yahoo|hotmail|outlook|icloud)\\./.test(lead.email);\nif (!free) { score += 25; reasons.push('+25 business email'); }\nif (lead.company) { score += 15; reasons.push('+15 company given'); }\nif (lead.phone) { score += 10; reasons.push('+10 phone given'); }\nif (lead.budget >= 1000) { score += 30; reasons.push('+30 budget 1000+'); } else if (lead.budget >= 300) { score += 15; reasons.push('+15 budget 300+'); }\nif (/book|booking|website|automat|urgent|this week/i.test(lead.message || '')) { score += 20; reasons.push('+20 clear need in message'); }\nscore = Math.min(score, 100);\nconst route = score >= 60 ? 'sales' : (score >= 30 ? 'nurture' : 'newsletter');\nconst replyWithin = route === 'sales' ? '2 hours' : (route === 'nurture' ? '1 working day' : 'no direct reply');\nconst firstName = lead.name.split(' ')[0];\nconst draft = route === 'newsletter' ? null : 'Hi ' + firstName + ', thanks for getting in touch' + (lead.company ? ' about ' + lead.company : '') + '. Could you tell me a bit more about what you need and your timeline? (draft, review before sending)';\nreturn [{ json: { duplicate, matchedOn: matchedOn || null, id: lead.id, score, reasons, route, replyWithin, followUpDraft: draft, alert: route === 'sales' ? 'New high-fit lead: ' + lead.name : null, totalLeads: total, eventId: incoming.eventId || null, testAlertMode: incoming.testAlertMode } }];" }
+    },
+    {
+      "id": "n11", "name": "Sales lead?", "type": "n8n-nodes-base.if", "typeVersion": 2,
+      "position": [1540, -60],
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [ { "id": "c3", "leftValue": "={{ $json.route }}", "rightValue": "sales", "operator": { "type": "string", "operation": "equals" } } ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "n12", "name": "Send sales alert", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.2,
+      "position": [1760, -160],
+      "retryOnFail": true, "maxTries": 3, "waitBetweenTries": 300, "onError": "continueErrorOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:5678/webhook/alert-sink",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ leadId: $json.id, eventId: $json.eventId, mode: $json.testAlertMode, text: $json.alert }) }}",
+        "options": { "timeout": 5000 }
+      }
+    },
+    {
+      "id": "n13", "name": "Alert delivered", "type": "n8n-nodes-base.code", "typeVersion": 2,
+      "position": [1980, -260],
+      "parameters": { "jsCode": "const r = $('Score and route').first().json;\nconst resp = $input.first().json;\nreturn [{ json: { ...r, alertStatus: 'delivered', alertAttempts: resp.attempts || 1 } }];" }
+    },
+    {
+      "id": "n14", "name": "Dead-letter alert", "type": "n8n-nodes-base.code", "typeVersion": 2,
+      "position": [1980, -60],
+      "parameters": { "jsCode": "const r = $('Score and route').first().json;\nconst s = $getWorkflowStaticData('global');\ns.deadLetter = s.deadLetter || [];\nconst err = $input.first().json.error;\ns.deadLetter.push({ at: new Date().toISOString(), leadId: r.id, eventId: r.eventId, alert: r.alert, error: String((err && err.message) || err || 'alert failed').slice(0, 200) });\nreturn [{ json: { ...r, alertStatus: 'dead-letter', alertAttempts: 3 } }];" }
+    },
+    {
+      "id": "n15", "name": "Record result and audit", "type": "n8n-nodes-base.code", "typeVersion": 2,
+      "position": [2200, -60],
+      "parameters": { "jsCode": "const r = $input.first().json;\nconst s = $getWorkflowStaticData('global');\ns.events = s.events || {};\ns.audit = s.audit || [];\nconst result = { ok: true, duplicate: r.duplicate, matchedOn: r.matchedOn, id: r.id, score: r.score, reasons: r.reasons, route: r.route, replyWithin: r.replyWithin, followUpDraft: r.followUpDraft, alert: r.alert, alertStatus: r.alertStatus || 'not needed', alertAttempts: r.alertAttempts || 0, totalLeads: r.totalLeads, eventId: r.eventId };\nif (r.eventId) s.events[r.eventId] = result;\ns.audit.push({ at: new Date().toISOString(), eventId: r.eventId, leadId: r.id, outcome: r.duplicate ? 'merged' : 'created', route: r.route, alertStatus: result.alertStatus });\nif (s.audit.length > 500) s.audit.shift();\nreturn [{ json: result }];" }
+    },
+    {
+      "id": "n6", "name": "Reply 200 result", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1,
+      "position": [2420, -60],
+      "parameters": { "respondWith": "json", "responseBody": "={{ JSON.stringify($json) }}", "options": { "responseCode": 200 } }
+    },
+    {
+      "id": "n16", "name": "Audit webhook", "type": "n8n-nodes-base.webhook", "typeVersion": 2,
+      "position": [0, 420], "webhookId": "5c4d3e2f-1a0b-4c9d-8e7f-665544332211",
+      "parameters": { "httpMethod": "GET", "path": "lead-audit", "responseMode": "responseNode", "options": { "allowedOrigins": "*" } }
+    },
+    {
+      "id": "n17", "name": "Read audit", "type": "n8n-nodes-base.code", "typeVersion": 2,
+      "position": [220, 420],
+      "parameters": { "jsCode": "const s = $getWorkflowStaticData('global');\nreturn [{ json: { audit: (s.audit || []).slice(-50), deadLetter: s.deadLetter || [], leads: (s.leads || []).length, events: Object.keys(s.events || {}).length } }];" }
+    },
+    {
+      "id": "n18", "name": "Reply audit", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1,
+      "position": [440, 420],
+      "parameters": { "respondWith": "json", "responseBody": "={{ JSON.stringify($json) }}", "options": { "responseCode": 200 } }
+    }
+  ],
+  "pinData": {}
+}
